@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>embrant.ai</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<script src="https://cdn.tailwindcss.com"></script>
+
+<style>
+/* CRITICAL MOBILE FIX */
+body {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+</style>
+</head>
+<body class="bg-slate-900 text-slate-100">
+
+<!-- APP WRAPPER -->
+<div class="flex flex-1 overflow-hidden">
+
+  <!-- SIDEBAR -->
+  <aside class="w-64 bg-slate-800 flex flex-col">
+    <div class="p-3">
+      <button id="newProjectBtn"
+        class="w-full bg-blue-600 hover:bg-blue-700 text-white rounded px-3 py-2 text-sm font-semibold">
+        + New Project
+      </button>
+    </div>
+
+    <div id="projectList" class="flex-1 overflow-y-auto px-2 space-y-1"></div>
+
+    <!-- Bottom Gear -->
+    <div class="p-3">
+      <button id="openSettingsBtn"
+        class="w-full flex items-center justify-center text-slate-300 hover:text-white">
+        ⚙️
+      </button>
+    </div>
+  </aside>
+
+  <!-- MAIN -->
+  <div class="flex-1 flex flex-col overflow-hidden">
+
+    <!-- HEADER -->
+    <header class="flex items-center justify-between px-4 py-2 bg-slate-850 border-b border-slate-700">
+      <div class="flex items-center space-x-3">
+        <div class="flex items-center space-x-1">
+          <span>🔴</span><span>🟡</span><span>🟢</span>
+        </div>
+        <span class="font-semibold text-sm tracking-wide text-slate-200">embrant.ai</span>
+      </div>
+
+      <div class="flex items-center space-x-2">
+        <button id="previewBtn" class="px-3 py-1 rounded bg-slate-700 text-sm">Preview</button>
+        <button id="codeBtn" class="px-3 py-1 rounded bg-slate-700 text-sm">Code</button>
+      </div>
+
+      <div>
+        <button id="downloadBtn"
+          class="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-sm font-semibold">
+          Download
+        </button>
+      </div>
+    </header>
+
+    <!-- CONTENT -->
+    <main class="flex-1 overflow-hidden bg-slate-950">
+      <div id="previewContainer" class="w-full h-full">
+        <iframe id="previewFrame" class="w-full h-full bg-white"></iframe>
+      </div>
+
+      <div id="codeContainer" class="hidden w-full h-full">
+        <textarea id="codeView"
+          class="w-full h-full bg-slate-900 text-green-300 font-mono text-sm p-3 resize-none outline-none"></textarea>
+      </div>
+    </main>
+
+    <!-- FOOTER -->
+    <footer class="border-t border-slate-700 bg-slate-850 p-3 flex-shrink-0">
+      <div class="flex space-x-2">
+        <textarea id="userInput"
+          class="flex-1 resize-none rounded bg-slate-900 p-2 text-sm outline-none"
+          rows="2"
+          placeholder="Describe the website you want..."></textarea>
+        <button id="sendBtn"
+          class="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded font-semibold">
+          Send
+        </button>
+      </div>
+    </footer>
+
+  </div>
+</div>
+
+<!-- SETTINGS MODAL -->
+<div id="settingsModal"
+  class="fixed inset-0 bg-black/60 hidden items-center justify-center z-50">
+  <div class="bg-slate-800 rounded-lg p-5 w-full max-w-md space-y-4">
+    <h2 class="text-lg font-semibold">Settings</h2>
+
+    <div>
+      <label class="text-sm">API URL</label>
+      <input id="apiUrlInput" class="w-full mt-1 p-2 rounded bg-slate-900 text-sm" />
+    </div>
+
+    <div>
+      <label class="text-sm">API Key</label>
+      <input id="apiKeyInput" type="password" class="w-full mt-1 p-2 rounded bg-slate-900 text-sm" />
+    </div>
+
+    <div>
+      <label class="text-sm">Model ID</label>
+      <input id="modelInput" class="w-full mt-1 p-2 rounded bg-slate-900 text-sm" />
+    </div>
+
+    <div class="flex justify-end space-x-2 pt-2">
+      <button id="closeSettingsBtn" class="px-3 py-1 bg-slate-600 rounded">Cancel</button>
+      <button id="saveSettingsBtn" class="px-3 py-1 bg-blue-600 rounded">Save</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* =========================
+   SYSTEM PROMPT (HIDDEN)
+========================= */
+const SYSTEM_PROMPT = "You are a web developer. Output ONLY raw HTML code. Do not use markdown. Do not explain. Only valid, complete HTML.";
+
+/* =========================
+   CRITICAL DEFAULT
+========================= */
+const DEFAULT_API_URL = "https://openrouter.ai/api/v1/chat/completions";
+
+/* =========================
+   STATE
+========================= */
+let state = {
+  settings: {
+    apiUrl: DEFAULT_API_URL,
+    apiKey: "",
+    model: "deepseek/deepseek-r1:free"
+  },
+  projects: [],
+  currentProjectId: null,
+  viewMode: "preview"
+};
+
+/* =========================
+   STORAGE
+========================= */
+function saveState() {
+  localStorage.setItem("ai-website-builder", JSON.stringify(state));
+}
+
+function loadState() {
+  const raw = localStorage.getItem("ai-website-builder");
+  if (raw) {
+    try {
+      state = JSON.parse(raw);
+    } catch {}
+  }
+
+  if (!state.settings) {
+    state.settings = {
+      apiUrl: DEFAULT_API_URL,
+      apiKey: "",
+      model: "deepseek/deepseek-r1:free"
+    };
+  }
+}
+
+/* =========================
+   PROJECTS
+========================= */
+function createProject() {
+  const id = crypto.randomUUID();
+  const project = {
+    id,
+    name: "Project " + (state.projects.length + 1),
+    messages: [],
+    code: ""
+  };
+  state.projects.unshift(project);
+  state.currentProjectId = id;
+  saveState();
+  renderProjects();
+  renderCurrent();
+}
+
+function getCurrentProject() {
+  return state.projects.find(p => p.id === state.currentProjectId);
+}
+
+/* =========================
+   UI RENDER
+========================= */
+function renderProjects() {
+  const list = document.getElementById("projectList");
+  list.innerHTML = "";
+
+  state.projects.forEach(p => {
+    const btn = document.createElement("button");
+    btn.className =
+      "w-full text-left px-2 py-1 rounded text-sm " +
+      (p.id === state.currentProjectId
+        ? "bg-blue-600"
+        : "hover:bg-slate-700");
+    btn.textContent = p.name;
+    btn.onclick = () => {
+      state.currentProjectId = p.id;
+      saveState();
+      renderProjects();
+      renderCurrent();
+    };
+    list.appendChild(btn);
+  });
+}
+
+function renderCurrent() {
+  const project = getCurrentProject();
+  const iframe = document.getElementById("previewFrame");
+  const codeView = document.getElementById("codeView");
+
+  if (!project) {
+    iframe.srcdoc = "";
+    codeView.value = "";
+    return;
+  }
+
+  iframe.srcdoc = project.code || "";
+  codeView.value = project.code || "";
+}
+
+/* =========================
+   VIEW TOGGLE
+========================= */
+function updateView() {
+  const preview = document.getElementById("previewContainer");
+  const code = document.getElementById("codeContainer");
+
+  if (state.viewMode === "preview") {
+    preview.classList.remove("hidden");
+    code.classList.add("hidden");
+  } else {
+    preview.classList.add("hidden");
+    code.classList.remove("hidden");
+  }
+}
+
+/* =========================
+   SETTINGS
+========================= */
+function openSettings() {
+  document.getElementById("apiUrlInput").value = state.settings.apiUrl;
+  document.getElementById("apiKeyInput").value = state.settings.apiKey;
+  document.getElementById("modelInput").value = state.settings.model;
+  document.getElementById("settingsModal").classList.remove("hidden");
+  document.getElementById("settingsModal").classList.add("flex");
+}
+
+function closeSettings() {
+  document.getElementById("settingsModal").classList.add("hidden");
+  document.getElementById("settingsModal").classList.remove("flex");
+}
+
+function saveSettings() {
+  state.settings.apiUrl = document.getElementById("apiUrlInput").value.trim() || DEFAULT_API_URL;
+  state.settings.apiKey = document.getElementById("apiKeyInput").value.trim();
+  state.settings.model = document.getElementById("modelInput").value.trim() || "deepseek/deepseek-r1:free";
+  saveState();
+  closeSettings();
+}
+
+/* =========================
+   API CALL
+========================= */
+async function sendPrompt() {
+  const input = document.getElementById("userInput");
+  const text = input.value.trim();
+  if (!text) return;
+
+  const project = getCurrentProject();
+  if (!project) return;
+
+  input.value = "";
+
+  project.messages.push({ role: "user", content: text });
+  saveState();
+
+  const messages = [
+    { role: "system", content: SYSTEM_PROMPT },
+    ...project.messages
+  ];
+
+  let response;
+  try {
+    response = await fetch(state.settings.apiUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + state.settings.apiKey
+      },
+      body: JSON.stringify({
+        model: state.settings.model,
+        messages
+      })
+    });
+  } catch (e) {
+    alert("Network error: " + e.message);
+    return;
+  }
+
+  /* =========================
+     CRITICAL ANTI-CRASH LOGIC
+  ========================= */
+  const textResponse = await response.text();
+
+  if (!response.ok) {
+    alert("API Error: " + textResponse);
+    return;
+  }
+
+  let data;
+  try {
+    data = JSON.parse(textResponse);
+  } catch (e) {
+    alert("Invalid JSON response");
+    return;
+  }
+
+  const content =
+    data &&
+    data.choices &&
+    data.choices[0] &&
+    data.choices[0].message &&
+    data.choices[0].message.content;
+
+  if (!content) {
+    alert("Empty response from model.");
+    return;
+  }
+
+  project.messages.push({
+    role: "assistant",
+    content
+  });
+
+  project.code = content;
+  saveState();
+  renderCurrent();
+}
+
+/* =========================
+   DOWNLOAD
+========================= */
+function downloadCurrent() {
+  const project = getCurrentProject();
+  if (!project || !project.code) return;
+
+  const blob = new Blob([project.code], { type: "text/html" });
+  const url = URL.createObjectURL(blob);
+
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "index.html";
+  document.body.appendChild(a);
+  a.click();
+
+  URL.revokeObjectURL(url);
+  a.remove();
+}
+
+/* =========================
+   INIT
+========================= */
+loadState();
+
+if (!state.projects.length) {
+  createProject();
+} else if (!state.currentProjectId) {
+  state.currentProjectId = state.projects[0].id;
+}
+
+renderProjects();
+renderCurrent();
+updateView();
+
+/* =========================
+   EVENTS
+========================= */
+document.getElementById("newProjectBtn").onclick = createProject;
+document.getElementById("openSettingsBtn").onclick = openSettings;
+document.getElementById("closeSettingsBtn").onclick = closeSettings;
+document.getElementById("saveSettingsBtn").onclick = saveSettings;
+
+document.getElementById("previewBtn").onclick = () => {
+  state.viewMode = "preview";
+  updateView();
+  saveState();
+};
+
+document.getElementById("codeBtn").onclick = () => {
+  state.viewMode = "code";
+  updateView();
+  saveState();
+};
+
+document.getElementById("sendBtn").onclick = sendPrompt;
+
+document.getElementById("userInput").addEventListener("keydown", e => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+    sendPrompt();
+  }
+});
+
+document.getElementById("downloadBtn").onclick = downloadCurrent;
+</script>
+
+</body>
+</html>
